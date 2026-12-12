@@ -1,0 +1,71 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>strudel offline render</title>
+<style>body{font-family:monospace;padding:2em;color:#ccc;background:#111}pre{white-space:pre-wrap}</style>
+</head>
+<body>
+<div id="status">loading strudel bundle…</div>
+<pre id="log"></pre>
+<script type="module">
+  const ns = await import('/vendor/strudel-web.mjs');
+  const params = new URLSearchParams(location.search);
+  const code = params.get('code');
+  const secs = parseFloat(params.get('secs') || '24');
+  const status = (t) => { document.getElementById('status').textContent = t; console.log('[render]', t); };
+  status('bundle loaded, code len=' + (code || '').length);
+
+  async function boot() {
+    // full strudel init: registers built-in synths + repl (exposed by the bundle)
+    if (typeof window.initStrudel === 'function') {
+      await window.initStrudel();
+      status('initStrudel done');
+    }
+    // register the tidalcycles Dirt-Samples kits (drums, wind, etc.)
+    const mapUrl = 'https://raw.githubusercontent.com/tidalcycles/Dirt-Samples/master/strudel.json';
+    const json = await (await fetch(mapUrl)).json();
+    await ns.samples(json, json._base);
+    status('samples registered');
+  }
+
+  try {
+    await boot();
+    // build the pattern through the real repl (transpiles mini-notation + $: lines)
+    const ls = window.__strudelRepl || null;
+    let pattern;
+    let cps = 0.5;
+    const mCpm = code.match(/setcpm\(\s*([^)]+?)\s*\)/);
+    const mCps = code.match(/setcps\(\s*([^)]+?)\s*\)/);
+    if (mCpm) { cps = eval(mCpm[1]) / 60; }
+    else if (mCps) { cps = eval(mCps[1]); }
+    if (typeof ns.evaluate === 'function') {
+      pattern = await ns.evaluate(code);
+      status('pattern via repl evaluate (awaited)');
+    }
+    if (!pattern) throw new Error('no pattern produced');
+    status('cps=' + cps.toFixed(4) + ' — rendering ' + secs + 's…');
+    // capture the WAV blob instead of relying on the <a download> (headless blocks it)
+    const origCreate = URL.createObjectURL.bind(URL);
+    const origRevoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (blob) => { window.__lastBlob = blob; return origCreate(blob); };
+    URL.revokeObjectURL = () => {}; // keep the blob alive for capture
+    await ns.renderPatternAudio(pattern, cps, 0, secs * cps, 44100, 64, undefined, 'strudel-sketch');
+    if (window.__lastBlob) {
+      const buf = new Uint8Array(await window.__lastBlob.arrayBuffer());
+      let bin = '';
+      for (let i = 0; i < buf.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+      }
+      window.__wavB64 = btoa(bin);
+      status('DONE — wav captured (' + buf.length + ' bytes)');
+    } else {
+      status('DONE — but no blob captured');
+    }
+  } catch (e) {
+    status('ERROR: ' + e.message);
+    console.error(e);
+  }
+</script>
+</body>
+</html>

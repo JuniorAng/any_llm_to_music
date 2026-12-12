@@ -22,7 +22,7 @@ function buildClient(apiKey: string, baseURL: string): OpenAI {
 }
 
 export async function chatComplete(opts: LlmCallOpts): Promise<string> {
-  const { systemPrompt, userPrompt, baseURL, apiKey, model, maxTokens = 2048, signal } = opts;
+  const { systemPrompt, userPrompt, baseURL, apiKey, model, maxTokens = 8192, signal } = opts;
   const client = buildClient(apiKey, baseURL);
   const res = await client.chat.completions.create(
     {
